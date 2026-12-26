@@ -47,6 +47,15 @@ services:
 
   shop:
     <<: *wordpress
+    volumes:
+      - html:/var/www/html
+      - ${PLUGIN_DIR:-./gtb-checkout}:/var/www/html/wp-content/plugins/gtb-checkout:ro
+      - ./gtb:/gtb:ro
+      - ./admin-only.conf:/etc/apache2/conf-enabled/admin-only.conf:ro
+    environment:
+      <<: *environment
+      # Without an address nobody gets in.
+      ADMIN_ADDRESS: ${ADMIN_ADDRESS:-127.0.0.1}
     ports:
       - "${LISTEN_ADDRESS:?Set the address the proxy reaches}:${SHOP_PORT:-3020}:80"
     healthcheck:

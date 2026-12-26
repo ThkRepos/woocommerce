@@ -53,15 +53,7 @@ Die Einrichtung lässt sich wiederholen. Sie setzt die Einstellungen und Seiten 
 
 **5. Reverse Proxy.** Ein Proxy-Host für `PUBLIC_HOST` mit Zertifikat und **Force SSL**, Ziel `http`, `LISTEN_ADDRESS`, `SHOP_PORT`. Der Proxy muss `X-Forwarded-Proto` setzen, der Nginx Proxy Manager tut das von selbst. Den Port darf nur der Proxy erreichen.
 
-Die Verwaltung gehört nicht ins Internet. Im Nginx Proxy Manager unter **Advanced**, mit dem eigenen Netz statt `192.0.2.0/24`:
-
-```nginx
-location ~ ^/(wp-login\.php|xmlrpc\.php|wp-admin/(?!admin-ajax\.php)) {
-    allow 192.0.2.0/24;
-    deny all;
-    include conf.d/include/proxy.conf;
-}
-```
+Die Verwaltung gehört nicht ins Internet. Der Shop lässt Anmeldung und Verwaltung nur für die Adresse `ADMIN_ADDRESS` aus `.env` zu. Er erkennt sie an `X-Forwarded-For`, das der Nginx Proxy Manager von selbst setzt. Nach einer Änderung `sudo docker compose up -d` aufrufen.
 
 Danach von außen, etwa über das Mobilfunknetz, prüfen, dass `/wp-login.php` mit 403 antwortet und der Shop erscheint.
 

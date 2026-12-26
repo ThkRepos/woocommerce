@@ -13,7 +13,7 @@ chmod 644 gtb/seal-key.pem
 export COMPOSE_PROJECT_NAME=gtb-shop-test PLUGIN_DIR=../../plugins/gtb-checkout SHOP_URL=http://localhost:3020 \
 	GTB_ORIGIN=http://mock-gtb:8125 GTB_SEAL_ID=GS-7K4M2-Q9XTB-3HR8W-N5C1E WORDPRESS_VERSION=7.1 WOOCOMMERCE_VERSION=11.4.1 \
 	LISTEN_ADDRESS=127.0.0.1 PUBLIC_HOST=shop.invalid PROXY_ADDRESS=127.0.0.1 GTB_HOST=gtb.invalid GTB_ADDRESS=127.0.0.1 \
-	DB_PASSWORD=test ADMIN_PASSWORD=test
+	DB_PASSWORD=test ADMIN_PASSWORD=test ADMIN_ADDRESS=192.0.2.7
 dc() { docker compose -f compose.yaml -f test/compose.test.yaml "$@"; }
 [ -n "${KEEP:-}" ] || trap 'dc --profile tools down -v >/dev/null 2>&1; rm -rf gtb "$work"' EXIT
 dc up -d --wait
