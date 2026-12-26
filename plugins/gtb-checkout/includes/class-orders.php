@@ -16,11 +16,11 @@ defined( 'ABSPATH' ) || exit;
  * finishes it. Browser and check may run at the same time, therefore every step holds a lock on the order.
  */
 final class Orders {
-	public const SESSION   = 'gtb_order';
-	private const FOLLOW   = 'gtb_checkout_follow';
-	private const REQUEST  = '_gtb_request';
-	private const CUSTOMER = '_gtb_customer';
-	private const NUMBER   = '_gtb_number';
+	public const SESSION  = 'gtb_order';
+	private const FOLLOW  = 'gtb_checkout_follow';
+	public const REQUEST  = '_gtb_request';
+	public const CUSTOMER = '_gtb_customer';
+	private const NUMBER  = '_gtb_number';
 	/** GTB keeps an approved result for 24 hours. */
 	private const GIVE_UP = DAY_IN_SECONDS;
 

@@ -13,19 +13,35 @@ defined( 'ABSPATH' ) || exit;
 
 /** The contract is demo-shop/SCHNITTSTELLE.md in the GTB repository. */
 final class Client {
-	private const UUID = '/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/D';
+	/** HTTPS only, except for the test service. */
+	private const ORIGIN = '~^(https://[a-z0-9.-]+(:\d+)?|http://mock-gtb:\d+)$~D';
+	private const UUID   = '/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/D';
 
-	private function __construct( public readonly string $origin, public readonly string $seal_id, private readonly string $key_file ) {}
+	private function __construct(
+		public readonly string $origin,
+		public readonly string $seal_id,
+		private readonly string $key_file,
+		private readonly string $accounting,
+	) {}
 
 	/** Without a complete configuration the shop still works, but every checkout answers GTB_UNAVAILABLE. */
 	public static function from_environment(): self {
-		return new self( (string) getenv( 'GTB_ORIGIN' ), (string) getenv( 'GTB_SEAL_ID' ), (string) getenv( 'GTB_SEAL_KEY_FILE' ) );
+		return new self(
+			(string) getenv( 'GTB_ORIGIN' ),
+			(string) getenv( 'GTB_SEAL_ID' ),
+			(string) getenv( 'GTB_SEAL_KEY_FILE' ),
+			(string) getenv( 'GTB_INVOICE_ORIGIN' )
+		);
 	}
 
-	/** HTTPS only, except for the test service. */
 	public function is_configured(): bool {
-		return 1 === preg_match( '~^(https://[a-z0-9.-]+(:\d+)?|http://mock-gtb:\d+)$~D', $this->origin )
+		return 1 === preg_match( self::ORIGIN, $this->origin )
 			&& 1 === preg_match( '/^GS(-[0-9A-HJKMNP-TV-Z]{5}){4}$/D', $this->seal_id );
+	}
+
+	/** Whether approved orders go to Rechly for the invoice. */
+	public function has_accounting(): bool {
+		return $this->is_configured() && 1 === preg_match( self::ORIGIN, $this->accounting );
 	}
 
 	public function seal_url(): string {
@@ -74,12 +90,28 @@ final class Client {
 		return $this->call( 'redeem', array( 'request' => $request ) );
 	}
 
+	/**
+	 * Hands an approved order to Rechly for the invoice. May be repeated. The contract is docs/GTB.md in its repository.
+	 *
+	 * @param array<string, mixed> $order Order.
+	 * @return array{state: string, invoice: string, reason: ?string}
+	 * @throws Gtb_Error When Rechly refuses or does not answer.
+	 */
+	public function invoice( array $order ): array {
+		$answer = $this->post( $this->accounting, '/api/gtb/orders', 'gtb-shop-order+jws', 'invoice', array( 'order' => $order ), 30 );
+		if ( ! in_array( $answer['state'] ?? null, array( 'PENDING', 'DELIVERED', 'REJECTED' ), true ) || ! is_string( $answer['invoice'] ?? null )
+			|| ! ( null === ( $answer['reason'] ?? null ) || is_string( $answer['reason'] ) ) ) {
+			throw new Gtb_Error( 'GTB_UNAVAILABLE' );
+		}
+		return $answer;
+	}
+
 	public static function is_uuid( mixed $value ): bool {
 		return is_string( $value ) && 1 === preg_match( self::UUID, $value );
 	}
 
 	/**
-	 * Sends one signed request.
+	 * Sends one request to the checkout service.
 	 *
 	 * @param string               $operation Operation of the contract.
 	 * @param array<string, mixed> $claims    Its fields.
@@ -87,28 +119,45 @@ final class Client {
 	 * @throws Gtb_Error When GTB refuses or does not answer.
 	 */
 	private function call( string $operation, array $claims ): array {
+		return $this->post( $this->origin, '/shop/v1/' . $operation, 'gtb-shop+jws', $operation, $claims, 8 );
+	}
+
+	/**
+	 * Sends one signed request.
+	 *
+	 * @param string               $origin    Service it is meant for. No other one accepts it.
+	 * @param string               $path      Path there.
+	 * @param string               $type      Type of the JWS, so a request for one service is worthless at the other.
+	 * @param string               $operation Operation of the contract.
+	 * @param array<string, mixed> $claims    Its fields.
+	 * @param int                  $timeout   Seconds.
+	 * @return array<string, mixed>
+	 * @throws Gtb_Error When the service refuses or does not answer.
+	 */
+	private function post( string $origin, string $path, string $type, string $operation, array $claims, int $timeout ): array {
 		if ( ! $this->is_configured() ) {
 			throw new Gtb_Error( 'GTB_UNAVAILABLE' );
 		}
 		$now    = time();
 		$answer = wp_remote_post(
-			$this->origin . '/shop/v1/' . $operation,
+			$origin . $path,
 			array(
 				'headers'     => array(
 					'Content-Type' => 'application/jose',
 					'Accept'       => 'application/json',
 				),
 				'body'        => $this->sign(
+					$type,
 					$claims + array(
 						'iss' => $this->seal_id,
-						'aud' => $this->origin,
+						'aud' => $origin,
 						'op'  => $operation,
 						'iat' => $now,
 						'exp' => $now + 60,
 						'jti' => bin2hex( random_bytes( 16 ) ),
 					)
 				),
-				'timeout'     => 8,
+				'timeout'     => $timeout,
 				'redirection' => 0,
 				// The default names the address of the shop and the WordPress version.
 				'user-agent'  => 'gtb-checkout',
@@ -128,10 +177,11 @@ final class Client {
 	/**
 	 * Compact JWS with ES256 (RFC 7515).
 	 *
+	 * @param string               $type   Type of the request.
 	 * @param array<string, mixed> $claims Claims.
 	 * @throws Gtb_Error Without a usable key.
 	 */
-	private function sign( array $claims ): string {
+	private function sign( string $type, array $claims ): string {
 		$pem = is_readable( $this->key_file ) ? file_get_contents( $this->key_file ) : false; // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- A local file.
 		$key = $pem ? openssl_pkey_get_private( $pem ) : false;
 		if ( ! $key || 'prime256v1' !== ( openssl_pkey_get_details( $key )['ec']['curve_name'] ?? '' ) ) {
@@ -140,7 +190,7 @@ final class Client {
 		}
 		$header = array(
 			'alg' => 'ES256',
-			'typ' => 'gtb-shop+jws',
+			'typ' => $type,
 			'kid' => $this->seal_id,
 		);
 		$text   = self::base64( self::json( $header ) ) . '.' . self::base64( self::json( $claims ) );

@@ -25,15 +25,7 @@ final class Cart_Lines {
 	 * @throws Gtb_Error When GTB could not take this order.
 	 */
 	public static function describe( \WC_Order $order, string $number ): array {
-		$items = array();
-		foreach ( $order->get_items( array( 'line_item', 'fee', 'shipping' ) ) as $item ) {
-			$cents = self::cents( (float) $item->get_total() + (float) $item->get_total_tax() );
-			// Free shipping is no line of its own. A free product is.
-			if ( 0 === $cents && ! $item instanceof \WC_Order_Item_Product ) {
-				continue;
-			}
-			$items[] = self::line( $item->get_name(), $item instanceof \WC_Order_Item_Product ? $item->get_quantity() : 1, $cents );
-		}
+		$items = array_column( self::lines( $order ), 'line' );
 		$total = self::cents( (float) $order->get_total() );
 		$sum   = array_sum( array_map( static fn( array $item ): int => $item['quantity'] * $item['unitCents'], $items ) );
 		if ( 'EUR' !== $order->get_currency() || $total < 1 || $sum !== $total ) {
@@ -48,6 +40,61 @@ final class Cart_Lines {
 			'totalCents' => $total,
 			'currency'   => 'EUR',
 		);
+	}
+
+	/**
+	 * The same lines with their tax rate, as the invoice needs them.
+	 *
+	 * @param \WC_Order $order Approved order.
+	 * @return array{items: list<array{description: string, quantity: int, unitPrice: int, taxRate: float}>, total: int}
+	 * @throws Gtb_Error For a line with more than one tax.
+	 */
+	public static function invoice( \WC_Order $order ): array {
+		$rates = array();
+		foreach ( $order->get_taxes() as $tax ) {
+			$rates[ $tax->get_rate_id() ] = (float) $tax->get_rate_percent();
+		}
+		$items = array();
+		foreach ( self::lines( $order ) as $entry ) {
+			// WooCommerce lists every rate of the order on every line, an empty one where it does not apply.
+			$own = array_filter( $entry['item']->get_taxes()['total'] ?? array(), 'is_numeric' );
+			if ( count( $own ) > 1 ) {
+				throw new Gtb_Error( 'ORDER_NOT_SUPPORTED' );
+			}
+			$items[] = array(
+				'description' => $entry['line']['name'],
+				'quantity'    => $entry['line']['quantity'],
+				'unitPrice'   => $entry['line']['unitCents'],
+				'taxRate'     => $own ? $rates[ array_key_first( $own ) ] ?? 0.0 : 0.0,
+			);
+		}
+		return array(
+			'items' => $items,
+			'total' => self::cents( (float) $order->get_total() ),
+		);
+	}
+
+	/**
+	 * Lines with an amount, next to the item they come from.
+	 *
+	 * @param \WC_Order $order Order.
+	 * @return list<array{item: \WC_Order_Item, line: array{name: string, quantity: int, unitCents: int}}>
+	 * @throws Gtb_Error For a quantity or amount that GTB does not know.
+	 */
+	private static function lines( \WC_Order $order ): array {
+		$lines = array();
+		foreach ( $order->get_items( array( 'line_item', 'fee', 'shipping' ) ) as $item ) {
+			$cents = self::cents( (float) $item->get_total() + (float) $item->get_total_tax() );
+			// Free shipping is no line of its own. A free product is.
+			if ( 0 === $cents && ! $item instanceof \WC_Order_Item_Product ) {
+				continue;
+			}
+			$lines[] = array(
+				'item' => $item,
+				'line' => self::line( $item->get_name(), $item instanceof \WC_Order_Item_Product ? $item->get_quantity() : 1, $cents ),
+			);
+		}
+		return $lines;
 	}
 
 	/**

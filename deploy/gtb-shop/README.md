@@ -11,7 +11,19 @@ WooCommerce und WordPress bleiben unverändert und lassen sich weiter normal akt
 
 Artikel ab 18 sind erst nach einer Altersfreigabe kaufbar. GTB nennt dabei nur Ja oder Nein, der Shop merkt es sich für die Sitzung.
 
-Noch nicht enthalten: die Übergabe der Bestellung an Rechly und die Rechnung in der GTB-Ablage.
+## Rechnung
+
+Entwurf, abgeschaltet ohne `INVOICE_HOST`. Der Shop übergibt jede freigegebene Bestellung signiert an Rechly, die Rechnungsanwendung des Unternehmens. Rechly schreibt die Rechnung, GTB signiert die PDF und legt sie einmal ab. Die Person und der Shop dürfen sie lesen.
+
+- Der Dienst `cron` übergibt die Bestellung und fragt nach, bis die Rechnung zugestellt oder endgültig abgelehnt ist, höchstens sieben Tage lang. Mehrfaches Übergeben ergibt nur eine Rechnung.
+- Rechnungsnummer und Stand stehen in der Verwaltung an der Bestellung. Nach einer Ablehnung startet die Bestellaktion **Rechnung über Rechly und GTB zustellen** einen neuen Versuch.
+- Eine Stornierung oder Gutschrift im Shop geht nicht an Rechly.
+
+Einschalten:
+
+1. In Rechly den öffentlichen Schlüssel des Shops zum Konto des Unternehmens eintragen (`GTB_SHOP_ORDERS`, siehe `docs/GTB.md` dort). Der Wert kommt aus `sudo openssl pkey -in gtb/seal-key.pem -pubout -outform DER | base64 -w0 | tr '+/' '-_' | tr -d '='`.
+2. `INVOICE_HOST` und `INVOICE_ADDRESS` in `.env` ausfüllen, dann `sudo docker compose up -d`.
+3. GTB muss Rechnungen zu einem Kauf annehmen, und das Unternehmen braucht dort ein Rechnungskontingent.
 
 ## Voraussetzungen
 

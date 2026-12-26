@@ -1,7 +1,7 @@
 <?php
 /**
- * Stand-in for the checkout service of GTB, for test/run.sh only. It checks requests as the contract says.
- * /set/<state> plays the phone, /log returns what the shop has sent.
+ * Stand-in for the checkout service of GTB and for Rechly, for test/run.sh only. It checks requests as the contract says.
+ * /set/<state> plays the phone, /set-invoice/<state> the accounting, /log returns what the shop has sent.
  */
 declare( strict_types=1 );
 
@@ -19,8 +19,12 @@ if ( str_starts_with( $path, '/set/' ) ) {
 	$write( 'state.json', substr( $path, 5 ) );
 	exit;
 }
+if ( str_starts_with( $path, '/set-invoice/' ) ) {
+	$write( 'invoice.json', substr( $path, 13 ) );
+	exit;
+}
 if ( '/log' === $path ) {
-	$send( 200, array( 'state' => $read( 'state.json' ), 'opened' => $read( 'open.json' ), 'refused' => $read( 'refused.json' ) ) );
+	$send( 200, array( 'state' => $read( 'state.json' ), 'opened' => $read( 'open.json' ), 'refused' => $read( 'refused.json' ), 'invoiced' => $read( 'invoiced.json' ), 'token' => $read( 'token.json' ) ) );
 }
 if ( str_starts_with( $path, '/siegel/' ) ) {
 	header( 'Content-Type: text/html; charset=utf-8' );
@@ -35,13 +39,27 @@ $integer   = function ( string $part ): string {
 };
 $header = json_decode( $bytes( $parts[0] ), true );
 $claims = json_decode( $bytes( $parts[1] ), true );
-$valid  = 64 === strlen( $signature );
+$invoice = '/api/gtb/orders' === $path;
+$valid   = 64 === strlen( $signature );
 if ( $valid ) {
 	$der   = $integer( substr( $signature, 0, 32 ) ) . $integer( substr( $signature, 32 ) );
 	$valid = 1 === openssl_verify( "$parts[0].$parts[1]", "\x30" . chr( strlen( $der ) ) . $der, file_get_contents( '/gtb/seal-public.pem' ), OPENSSL_ALGO_SHA256 )
-		&& array( 'alg' => 'ES256', 'typ' => 'gtb-shop+jws', 'kid' => getenv( 'SEAL_ID' ) ) === $header
-		&& $claims['iss'] === $header['kid'] && getenv( 'ORIGIN' ) === $claims['aud'] && "/shop/v1/{$claims['op']}" === $path
+		&& array( 'alg' => 'ES256', 'typ' => $invoice ? 'gtb-shop-order+jws' : 'gtb-shop+jws', 'kid' => getenv( 'SEAL_ID' ) ) === $header
+		&& $claims['iss'] === $header['kid'] && getenv( 'ORIGIN' ) === $claims['aud'] && ( $invoice ? 'invoice' === $claims['op'] : "/shop/v1/{$claims['op']}" === $path )
 		&& 60 === $claims['exp'] - $claims['iat'] && abs( time() - $claims['iat'] ) < 5 && ! is_file( "$dir/jti-{$claims['jti']}" );
+}
+if ( $valid && $invoice ) {
+	$answer = $read( 'invoice.json' ) ?? 'DELIVERED';
+	$write( 'invoiced.json', $claims['order'] );
+	$write( 'token.json', implode( '.', $parts ) );
+	is_numeric( $answer ) ? $send( (int) $answer, array( 'error' => 'x' ) ) : $send(
+		200,
+		array(
+			'state'   => 'QUOTA_EXHAUSTED' === $answer ? 'PENDING' : ( 'PURCHASE_NOT_VALID' === $answer ? 'REJECTED' : $answer ),
+			'invoice' => 'RE-2026-0001',
+			'reason'  => in_array( $answer, array( 'PENDING', 'DELIVERED' ), true ) ? null : $answer,
+		)
+	);
 }
 $state = $read( 'state.json' );
 if ( ! $valid || 'REVOKED' === $state ) {

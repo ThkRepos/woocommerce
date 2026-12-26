@@ -69,6 +69,9 @@ final class Pages {
 			<div data-gtb-view="done" hidden>
 				<h2 tabindex="-1">Danke für deine Bestellung</h2>
 				<p>Bestellung <strong data-gtb-number></strong> über <strong data-gtb-total></strong> ist bestätigt. Die Zahlung ist simuliert.</p>
+				<?php if ( $this->client->has_accounting() ) : ?>
+					<p>Deine Rechnung kommt signiert in dein GTB-Konto.</p>
+				<?php endif; ?>
 				<p><a class="wp-element-button button" href="<?php echo esc_url( wc_get_page_permalink( 'shop' ) ); ?>">Weiter einkaufen</a></p>
 			</div>
 		</div>

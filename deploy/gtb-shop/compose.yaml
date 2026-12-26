@@ -20,10 +20,13 @@ x-wordpress: &wordpress
     GTB_ORIGIN: ${GTB_ORIGIN:-https://${GTB_HOST:?Set the host name of GTB}}
     GTB_SEAL_ID: ${GTB_SEAL_ID:-}
     GTB_SEAL_KEY_FILE: /gtb/seal-key.pem
+    # Empty means that nobody writes invoices.
+    GTB_INVOICE_ORIGIN: ${GTB_INVOICE_ORIGIN:-${INVOICE_HOST:+https://${INVOICE_HOST}}}
   extra_hosts:
-    # Both names lead to the reverse proxy, also from inside the network.
+    # The names lead to the reverse proxy, also from inside the network.
     - "${PUBLIC_HOST}:${PROXY_ADDRESS:?Set the address of the reverse proxy with the certificate}"
     - "${GTB_HOST}:${GTB_ADDRESS:?Set the address of GTB}"
+    - "${INVOICE_HOST:-invoice.invalid}:${INVOICE_ADDRESS:-127.0.0.1}"
   depends_on:
     db:
       condition: service_healthy
