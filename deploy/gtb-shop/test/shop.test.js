@@ -1,0 +1,274 @@
+// Buys in a real browser while mock-gtb.php plays GTB and the phone. Started by run.sh.
+const { chromium } = require( 'playwright' );
+const { execFileSync, spawn } = require( 'child_process' );
+const assert = require( 'assert/strict' );
+
+const SHOP = 'http://localhost:3020';
+const MOCK = 'http://localhost:8125';
+const set = ( state ) => fetch( `${ MOCK }/set/${ state }` );
+const log = async () => ( await fetch( `${ MOCK }/log` ) ).json();
+/** Runs PHP inside the shop, without a browser session, and returns its JSON. */
+const php = ( code ) =>
+	JSON.parse(
+		execFileSync(
+			'docker',
+			[ 'exec', '-u', '33', 'gtb-shop-test-shop-1', 'php', '-r', `require '/var/www/html/wp-load.php'; echo json_encode( ( function () { ${ code } } )() );` ],
+			{ encoding: 'utf8' }
+		)
+	);
+const orders = () =>
+	php( `return array_map( fn( $o ) => array(
+		'id' => $o->get_id(), 'number' => $o->get_order_number(), 'status' => $o->get_status(), 'total' => $o->get_total(), 'tax' => $o->get_total_tax(),
+		'shipping' => round( (float) $o->get_shipping_total() + (float) $o->get_shipping_tax(), 2 ),
+		'billing' => $o->get_address( 'billing' ), 'ships_to' => $o->get_address( 'shipping' ), 'customer' => $o->get_meta( '_gtb_customer' ), 'user' => $o->get_customer_id(),
+		'scheduled' => as_has_scheduled_action( 'gtb_checkout_follow', array( $o->get_id() ) ),
+		'paid_notes' => count( array_filter( wc_get_order_notes( array( 'order_id' => $o->get_id() ) ), fn( $n ) => str_contains( $n->content, 'freigegeben. Die Zahlung' ) ) ),
+	), wc_get_orders( array( 'limit' => -1, 'orderby' => 'ID', 'order' => 'DESC' ) ) );` );
+const follow = ( id ) => php( `do_action( 'gtb_checkout_follow', ${ id } ); return true;` );
+
+const tests = [];
+const test = ( name, run ) => tests.push( [ name, run ] );
+
+test( 'an approval makes one paid order with address, tax and shipping', async ( { page, add, answers, shot } ) => {
+	await add( 'olivenoel', 2 );
+	await add( 'seife' );
+	await page.goto( `${ SHOP }/bestellen/` );
+	await shot( 'checkout' );
+	await page.click( '[data-gtb-start]' );
+	await page.waitForSelector( '.gtb-code img' );
+	await shot( 'code' );
+	const { opened } = await log();
+	assert.deepEqual( opened.order.items, [
+		{ name: 'Olivenöl', quantity: 2, unitCents: 1490 },
+		{ name: 'Handseife', quantity: 1, unitCents: 890 },
+		{ name: 'Versandpauschale', quantity: 1, unitCents: 490 },
+	] );
+	assert.equal( opened.order.totalCents, 4360 );
+	const [ before ] = orders();
+	assert.equal( before.status, 'pending' );
+	assert.equal( before.scheduled, true );
+	assert.equal( before.billing.last_name, '' );
+	await set( 'SCANNED' );
+	await page.getByText( 'Prüfe die Anfrage am Handy' ).waitFor();
+	await set( 'APPROVED' );
+	await page.getByText( 'Danke für deine Bestellung' ).waitFor();
+	await shot( 'done' );
+	assert.equal( await page.textContent( '[data-gtb-number]' ), opened.order.number );
+	assert.match( await page.textContent( '[data-gtb-total]' ), /43,60/ );
+	const [ order ] = orders();
+	assert.equal( order.id, before.id );
+	assert.equal( order.status, 'processing' );
+	assert.equal( Number( order.total ), 43.6 );
+	assert.equal( order.shipping, 4.9 );
+	assert.equal( order.paid_notes, 1 );
+	assert.equal( order.user, 0 );
+	assert.equal( order.customer, 'bbbbbbbb-0000-4000-8000-000000000002' );
+	for ( const address of [ order.billing, order.ships_to ] ) {
+		assert.deepEqual(
+			[ address.first_name, address.last_name, address.address_1, address.postcode, address.city, address.state, address.country ],
+			[ 'Erika Maria', 'Beispiel', 'Musterweg 7', '24103', 'Kiel', 'DE-SH', 'DE' ]
+		);
+	}
+	for ( const secret of [ opened.request, 'Erika', 'Musterweg', order.customer ] ) {
+		assert.ok( ! answers.some( ( text ) => text.includes( secret ) ), `the browser got ${ secret }` );
+	}
+	await page.goto( `${ SHOP }/warenkorb/` );
+	assert.equal( ( await page.context().request.get( `${ SHOP }/wp-json/wc/store/v1/cart` ).then( ( r ) => r.json() ) ).items_count, 0 );
+} );
+
+test( 'browser and scheduled check at the same time finish the order once', async ( { page, add, ask } ) => {
+	await add( 'honig' );
+	await ask( 'open' );
+	const [ { id } ] = orders();
+	const sales = () => php( `return wc_get_product( wc_get_product_id_by_sku( 'BETA-102' ) )->get_total_sales();` );
+	const sold = sales();
+	await set( 'APPROVED' );
+	const checks = [ 1, 2, 3 ].map(
+		() =>
+			new Promise( ( done ) =>
+				spawn( 'docker', [ 'exec', '-u', '33', 'gtb-shop-test-shop-1', 'php', '-r', `require '/var/www/html/wp-load.php'; do_action( 'gtb_checkout_follow', ${ id } );` ] ).on( 'exit', done )
+			)
+	);
+	const results = await Promise.all( [ ask( 'status' ), ask( 'status' ), ask( 'status' ), ...checks ] );
+	assert.ok( results.slice( 0, 3 ).some( ( r ) => r.state === 'DONE' ) );
+	assert.deepEqual( results.slice( 3 ), [ 0, 0, 0 ] );
+	const [ order ] = orders();
+	assert.deepEqual( [ order.id, order.status, order.paid_notes ], [ id, 'processing', 1 ] );
+	assert.equal( sales(), sold + 1 );
+} );
+
+test( 'declined, expired and cancelled requests keep the cart', async ( { page, add } ) => {
+	await add( 'tasche' );
+	await page.goto( `${ SHOP }/bestellen/` );
+	for ( const [ state, text ] of [ [ 'DECLINED', 'Am Handy abgelehnt' ], [ 'EXPIRED', 'Zeit ist abgelaufen' ], [ null, 'Vorgang abgebrochen' ] ] ) {
+		await page.click( '[data-gtb-start]' );
+		await page.waitForSelector( '.gtb-code img' );
+		await ( state ? set( state ) : page.click( '[data-gtb-cancel]' ) );
+		await page.getByText( text ).waitFor();
+		assert.equal( orders()[ 0 ].status, 'cancelled' );
+	}
+	await page.reload();
+	await page.getByText( 'Einkaufstasche' ).first().waitFor();
+} );
+
+test( 'a reload picks the open request up again', async ( { page, add } ) => {
+	await add( 'tee' );
+	await page.goto( `${ SHOP }/bestellen/` );
+	await page.click( '[data-gtb-start]' );
+	await page.waitForSelector( '.gtb-code img' );
+	await page.reload();
+	await page.getByText( 'Scanne den Code' ).waitFor();
+	await set( 'APPROVED' );
+	await page.getByText( 'Danke für deine Bestellung' ).waitFor();
+	assert.equal( orders()[ 0 ].status, 'processing' );
+} );
+
+test( 'a closed browser does not lose the order', async ( { page, add } ) => {
+	await add( 'vorratsglas' );
+	await page.goto( `${ SHOP }/bestellen/` );
+	await page.click( '[data-gtb-start]' );
+	await page.waitForSelector( '.gtb-code img' );
+	await page.goto( 'about:blank' );
+	const [ { id } ] = orders();
+	await set( 'DOWN' );
+	follow( id );
+	assert.equal( orders()[ 0 ].status, 'pending' );
+	assert.equal( orders()[ 0 ].scheduled, true );
+	await set( 'APPROVED' );
+	follow( id );
+	assert.equal( orders()[ 0 ].status, 'processing' );
+	await page.goto( SHOP );
+	await page.getByText( /Bestellung BS-\d+ ist bestätigt/ ).first().waitFor();
+	const cart = await page.context().request.get( `${ SHOP }/wp-json/wc/store/v1/cart` ).then( ( r ) => r.json() );
+	assert.equal( cart.items_count, 0 );
+} );
+
+test( 'failures of GTB and of the seal are reported and keep the cart', async ( { page, add, ask } ) => {
+	await add( 'kaffee' );
+	const count = orders().length;
+	// The stand-in opens in every state except these two.
+	await set( 'DOWN' );
+	assert.equal( ( await ask( 'open' ) ).error, 'GTB_UNAVAILABLE' );
+	await set( 'REVOKED' );
+	assert.equal( ( await ask( 'open' ) ).error, 'SEAL_REJECTED' );
+	assert.equal( orders().length, count );
+	await set( 'OPEN' );
+	assert.equal( ( await ask( 'open' ) ).state, 'OPEN' );
+	await set( 'WRONG_TOTAL' );
+	assert.equal( ( await ask( 'status' ) ).error, 'RESULT_MISMATCH' );
+	assert.equal( orders()[ 0 ].status, 'failed' );
+	assert.equal( orders()[ 0 ].billing.last_name, '' );
+	await page.goto( `${ SHOP }/bestellen/` );
+	await page.getByText( 'Röstkaffee' ).first().waitFor();
+} );
+
+test( 'too many lines for the phone', async ( { add, ask } ) => {
+	for ( const slug of [ 'olivenoel', 'honig', 'meersalz', 'konfituere', 'kaffee', 'tee', 'apfelsaft', 'seife' ] ) {
+		await add( slug );
+	}
+	const count = orders().length;
+	assert.equal( ( await ask( 'open' ) ).error, 'ORDER_TOO_LARGE' );
+	assert.equal( orders().length, count );
+} );
+
+test( 'a coupon that does not divide evenly', async ( { page, add, ask } ) => {
+	php( `$c = new WC_Coupon( 'zehn' ); $c->set_code( 'zehn' ); $c->set_discount_type( 'percent' ); $c->set_amount( 10 ); $c->save(); return 1;` );
+	await add( 'konfituere', 3 );
+	const nonce = await page.context().request.get( `${ SHOP }/wp-json/wc/store/v1/cart` ).then( ( r ) => r.headers().nonce );
+	await page.context().request.post( `${ SHOP }/wp-json/wc/store/v1/cart/apply-coupon`, { headers: { nonce }, data: { code: 'zehn' } } );
+	assert.equal( ( await ask( 'open' ) ).state, 'OPEN' );
+	const { order } = ( await log() ).opened;
+	assert.equal( order.totalCents, 1296 + 490 );
+	assert.equal( order.items.reduce( ( sum, i ) => sum + i.quantity * i.unitCents, 0 ), order.totalCents );
+	await ask( 'cancel' );
+} );
+
+test( 'goods from 18 on need the age', async ( { page, add, shot } ) => {
+	const buy = async () => {
+		const nonce = await page.context().request.get( `${ SHOP }/wp-json/wc/store/v1/cart` ).then( ( r ) => r.headers().nonce );
+		const id = php( `return wc_get_product_id_by_sku( 'BETA-108' );` );
+		return ( await page.context().request.post( `${ SHOP }/wp-json/wc/store/v1/cart/add-item`, { headers: { nonce }, data: { id, quantity: 1 } } ) ).status();
+	};
+	await add( 'apfelsaft' );
+	await page.goto( `${ SHOP }/product/gin/` );
+	assert.equal( await page.locator( '.single_add_to_cart_button' ).count(), 0 );
+	assert.equal( await buy(), 400 );
+	for ( const [ state, text ] of [ [ 'DECLINED', 'Am Handy abgelehnt' ], [ 'MINOR', null ] ] ) {
+		await page.click( '[data-gtb-start]' );
+		await page.waitForSelector( '.gtb-code img' );
+		await set( state );
+		await ( text ? page.getByText( text ).waitFor() : page.waitForFunction( () => document.querySelector( '[data-gtb-message]' ).textContent !== '' ) );
+		assert.equal( await buy(), 400 );
+	}
+	await shot( 'minor' );
+	await page.click( '[data-gtb-start]' );
+	await page.waitForSelector( '.gtb-code img' );
+	await set( 'APPROVED' );
+	await page.waitForSelector( '.single_add_to_cart_button' );
+	assert.equal( await buy(), 201 );
+} );
+
+test( 'a foreign page cannot order', async ( { page, add } ) => {
+	await add( 'tee' );
+	const response = await page.context().request.post( `${ SHOP }/?wc-ajax=gtb_checkout`, { form: { op: 'open', purpose: 'ORDER', _ajax_nonce: 'wrong' } } );
+	assert.equal( response.status(), 403 );
+} );
+
+test( 'the seal opens the check page of GTB', async ( { page, shot } ) => {
+	await page.goto( SHOP );
+	await shot( 'home' );
+	const link = page.locator( '[data-gtb-seal]' );
+	assert.equal( await link.getAttribute( 'data-gtb-seal' ), 'http://mock-gtb:8125/siegel/GS-7K4M2-Q9XTB-3HR8W-N5C1E' );
+	await link.click();
+	await page.frameLocator( 'dialog iframe' ).getByText( 'GTB-Siegel gültig' ).waitFor();
+	await page.click( 'dialog button' );
+	await page.waitForSelector( 'dialog', { state: 'detached' } );
+} );
+
+( async () => {
+	const browser = await chromium.launch( { args: [ '--host-resolver-rules=MAP mock-gtb 127.0.0.1', '--proxy-bypass-list=mock-gtb;localhost' ] } );
+	let failed = 0;
+	for ( const [ name, run ] of tests ) {
+		await set( 'OPEN' );
+		const context = await browser.newContext( { viewport: { width: 1100, height: 850 }, deviceScaleFactor: 2 } );
+		context.setDefaultTimeout( 10000 );
+		// The shop needs nothing from outside.
+		await context.route( /^https:/, ( route ) => route.abort() );
+		const page = await context.newPage();
+		const answers = [];
+		page.on( 'response', async ( response ) => response.url().includes( 'gtb_checkout' ) && answers.push( await response.text().catch( () => '' ) ) );
+		const add = async ( slug, quantity = 1 ) => {
+			await page.goto( `${ SHOP }/product/${ slug }/` );
+			await page.fill( 'form.cart [name=quantity]', String( quantity ) );
+			await Promise.all( [ page.waitForNavigation(), page.click( '.single_add_to_cart_button' ) ] );
+		};
+		const ask = async ( op ) => {
+			if ( ! page.url().includes( '/bestellen' ) ) {
+				await page.goto( `${ SHOP }/bestellen/` );
+			}
+			return page.evaluate( async ( operation ) => {
+				const { gtbUrl, gtbNonce } = document.querySelector( '.gtb-panel' ).dataset;
+				return ( await fetch( gtbUrl, { method: 'POST', body: new URLSearchParams( { op: operation, purpose: 'ORDER', _ajax_nonce: gtbNonce } ) } ) ).json();
+			}, op );
+		};
+		const shot = async ( file ) => {
+			if ( process.env.SHOTS ) {
+				await page.screenshot( { path: `${ process.env.SHOTS }/${ file }.png` } );
+				await page.setViewportSize( { width: 390, height: 800 } );
+				await page.screenshot( { path: `${ process.env.SHOTS }/${ file }-mobile.png` } );
+				await page.setViewportSize( { width: 1100, height: 850 } );
+			}
+		};
+		try {
+			await run( { page, add, ask, answers, shot } );
+			console.log( `ok    ${ name }` );
+		} catch ( error ) {
+			failed++;
+			console.log( `FAIL  ${ name }\n${ error.stack }` );
+			await page.screenshot( { path: `${ process.env.SHOTS || '/tmp' }/fail-${ failed }.png` } ).catch( () => {} );
+		}
+		await context.close();
+	}
+	await browser.close();
+	process.exit( failed ? 1 : 0 );
+} )();

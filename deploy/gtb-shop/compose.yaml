@@ -1,0 +1,92 @@
+name: gtb-shop
+
+x-wordpress: &wordpress
+  image: wordpress:${WORDPRESS_VERSION:?Set the version in .env}-php8.3-apache
+  restart: unless-stopped
+  volumes: &files
+    - html:/var/www/html
+    - ${PLUGIN_DIR:-./gtb-checkout}:/var/www/html/wp-content/plugins/gtb-checkout:ro
+    - ./gtb:/gtb:ro
+  environment: &environment
+    WORDPRESS_DB_HOST: db
+    WORDPRESS_DB_NAME: shop
+    WORDPRESS_DB_USER: shop
+    WORDPRESS_DB_PASSWORD: ${DB_PASSWORD:?Set a random password}
+    WORDPRESS_CONFIG_EXTRA: |
+      define( 'WP_HOME', '${SHOP_URL:-https://${PUBLIC_HOST:?Set the host name of the shop}}' );
+      define( 'WP_SITEURL', WP_HOME );
+      define( 'DISABLE_WP_CRON', true );
+      define( 'DISALLOW_FILE_EDIT', true );
+    GTB_ORIGIN: ${GTB_ORIGIN:-https://${GTB_HOST:?Set the host name of GTB}}
+    GTB_SEAL_ID: ${GTB_SEAL_ID:-}
+    GTB_SEAL_KEY_FILE: /gtb/seal-key.pem
+  extra_hosts:
+    # Both names lead to the reverse proxy, also from inside the network.
+    - "${PUBLIC_HOST}:${PROXY_ADDRESS:?Set the address of the reverse proxy with the certificate}"
+    - "${GTB_HOST}:${GTB_ADDRESS:?Set the address of GTB}"
+  depends_on:
+    db:
+      condition: service_healthy
+
+services:
+  db:
+    image: mariadb:11.8
+    restart: unless-stopped
+    volumes:
+      - db:/var/lib/mysql
+    environment:
+      MARIADB_DATABASE: shop
+      MARIADB_USER: shop
+      MARIADB_PASSWORD: ${DB_PASSWORD}
+      MARIADB_RANDOM_ROOT_PASSWORD: "1"
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  shop:
+    <<: *wordpress
+    ports:
+      - "${LISTEN_ADDRESS:?Set the address the proxy reaches}:${SHOP_PORT:-3020}:80"
+    healthcheck:
+      # Passes before the setup as well.
+      test: ["CMD", "curl", "-so", "/dev/null", "http://localhost/wp-includes/images/blank.gif"]
+      interval: 30s
+      timeout: 10s
+      start_period: 60s
+
+  # Finishes orders whose browser was closed after the approval.
+  cron:
+    <<: *wordpress
+    user: "33:33"
+    entrypoint: ["sh", "-c", "while :; do sleep 60; [ ! -f /var/www/html/wp-config.php ] || php /var/www/html/wp-cron.php; done"]
+    init: true
+    depends_on:
+      shop:
+        condition: service_healthy
+
+  tools:
+    image: wordpress:cli-2-php8.3
+    profiles: [tools]
+    user: "33:33"
+    volumes:
+      - html:/var/www/html
+      - ${PLUGIN_DIR:-./gtb-checkout}:/var/www/html/wp-content/plugins/gtb-checkout:ro
+      - ./gtb:/gtb:ro
+      - ./setup.php:/setup/setup.php:ro
+      - ./setup.sh:/setup/setup.sh:ro
+      - ./products:/setup/products:ro
+    environment:
+      <<: *environment
+      HOME: /tmp
+      SHOP_URL: ${SHOP_URL:-https://${PUBLIC_HOST}}
+      WOOCOMMERCE_VERSION: ${WOOCOMMERCE_VERSION:?Set the version in .env}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Set a random password}
+    depends_on:
+      shop:
+        condition: service_healthy
+
+volumes:
+  db:
+  html:

@@ -1,0 +1,107 @@
+.gtb-panel {
+	max-inline-size: 34rem;
+	margin-inline: auto;
+}
+
+.single-product .gtb-panel {
+	margin-inline: 0;
+}
+
+.gtb-panel [hidden] {
+	display: none;
+}
+
+.gtb-panel h2:focus {
+	outline: none;
+}
+
+.gtb-summary {
+	inline-size: 100%;
+	border-collapse: collapse;
+}
+
+.gtb-summary th,
+.gtb-summary td {
+	padding-block: 0.6rem;
+	border: 0;
+	border-block-end: 1px solid #0002;
+	font-weight: 400;
+	text-align: start;
+}
+
+.gtb-summary td {
+	text-align: end;
+	white-space: nowrap;
+}
+
+.gtb-summary .gtb-total th,
+.gtb-summary .gtb-total td {
+	border-block-end: 0;
+	font-weight: 700;
+}
+
+.gtb-code {
+	display: grid;
+	place-items: center;
+	inline-size: min(18rem, 100%);
+	aspect-ratio: 1;
+	padding: 1rem;
+	border: 1px solid #0002;
+	border-radius: 0.5rem;
+	background: #fff;
+	box-sizing: border-box;
+}
+
+.gtb-code img {
+	inline-size: 100%;
+	image-rendering: pixelated;
+}
+
+.gtb-message:not(:empty) {
+	padding: 0.75rem 1rem;
+	border-inline-start: 4px solid #b35115;
+	background: #b351151a;
+}
+
+.gtb-seal {
+	position: fixed;
+	inset-block-end: 1rem;
+	inset-inline-end: 1rem;
+	z-index: 10;
+	padding: 0.6rem 1rem;
+	border: 2px solid #153247;
+	border-radius: 2rem;
+	background: #fff;
+	color: #153247;
+	font: inherit;
+	font-size: 0.9rem;
+	font-weight: 600;
+	cursor: pointer;
+}
+
+.gtb-seal-view {
+	inline-size: min(40rem, 94vw);
+	block-size: min(46rem, 90vh);
+	padding: 0;
+	border: 0;
+	border-radius: 0.75rem;
+}
+
+.gtb-seal-view[open] {
+	display: flex;
+	flex-direction: column;
+}
+
+.gtb-seal-view button {
+	padding: 0.9rem;
+	border: 0;
+	background: #153247;
+	color: #fff;
+	font: inherit;
+	cursor: pointer;
+}
+
+.gtb-seal-view iframe {
+	flex: 1;
+	border: 0;
+}
