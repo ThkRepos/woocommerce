@@ -17,6 +17,7 @@ defined( 'ABSPATH' ) || exit;
  */
 final class Orders {
 	public const SESSION  = 'gtb_order';
+	public const FINISHED = 'gtb_order_finished';
 	private const FOLLOW  = 'gtb_checkout_follow';
 	public const REQUEST  = '_gtb_request';
 	public const CUSTOMER = '_gtb_customer';
@@ -63,7 +64,8 @@ final class Orders {
 				array(
 					'purpose' => 'ORDER',
 					'order'   => Cart_Lines::describe( $order, $order->get_order_number() ),
-				)
+				),
+				wc_get_checkout_url()
 			);
 		} catch ( Gtb_Error $e ) {
 			// Nobody has seen this order yet.
@@ -77,8 +79,9 @@ final class Orders {
 		as_schedule_single_action( time() + MINUTE_IN_SECONDS, self::FOLLOW, array( $order->get_id() ), 'gtb-checkout' );
 		WC()->session->set( self::SESSION, $order->get_id() );
 		return array(
-			'state' => 'OPEN',
-			'qrPng' => $opened['qrPng'],
+			'state'   => 'OPEN',
+			'qrPng'   => $opened['qrPng'],
+			'appLink' => $opened['appLink'],
 		);
 	}
 
@@ -109,6 +112,7 @@ final class Orders {
 		if ( 'DONE' !== $state ) {
 			return array( 'state' => $state );
 		}
+		WC()->session->set( self::FINISHED, $id );
 		WC()->cart->empty_cart();
 		$order = wc_get_order( $id );
 		return array(

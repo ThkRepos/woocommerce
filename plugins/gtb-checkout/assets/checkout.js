@@ -4,6 +4,7 @@
 	const HINTS = {
 		OPEN: 'Scanne den Code mit der GTB-App.',
 		SCANNED: 'Prüfe die Anfrage am Handy und gib sie frei.',
+		RETURN: 'Freigegeben. Weiter geht es in dem Tab, den die App geöffnet hat.',
 	};
 	const ENDS = {
 		DECLINED: 'Am Handy abgelehnt. Es wurde nichts übernommen.',
@@ -30,11 +31,25 @@
 	const POLL_PAUSE = 1000;
 	const MAX_MISSES = 5;
 
+	// The code must not stay in the history.
+	const returned = /^#gtb-(?:back|return=([A-Za-z0-9_-]{43}))$/.exec(
+		window.location.hash
+	);
+	if ( returned ) {
+		window.history.replaceState(
+			window.history.state,
+			'',
+			window.location.pathname + window.location.search
+		);
+	}
+
 	const connect = ( panel ) => {
 		const part = ( name ) => panel.querySelector( `[data-gtb-${ name }]` );
 		const isOrder = panel.dataset.gtbPurpose === 'ORDER';
 		// The current request. A new object replaces it, so late answers of an old one are recognized.
 		let job = null;
+		// Whether the customer has opened the app on this phone, which then opens a second tab.
+		let linked = false;
 
 		const show = ( view ) => {
 			for ( const element of panel.querySelectorAll(
@@ -51,13 +66,14 @@
 			show( 'start' );
 			part( 'message' ).textContent = message;
 		};
-		const call = async ( op ) => {
+		const call = async ( op, code ) => {
 			const response = await fetch( panel.dataset.gtbUrl, {
 				method: 'POST',
 				body: new URLSearchParams( {
 					op,
 					purpose: panel.dataset.gtbPurpose,
 					_ajax_nonce: panel.dataset.gtbNonce,
+					...( code && { code } ),
 				} ),
 			} );
 			const answer = await response.json();
@@ -106,11 +122,19 @@
 					if ( job !== current ) {
 						return;
 					}
+					if ( linked && answer.state === 'NONE' ) {
+						// The other tab has finished it.
+						window.location.reload();
+						return;
+					}
 					if ( ! HINTS[ answer.state ] ) {
 						finish( answer );
 						return;
 					}
 					part( 'hint' ).textContent = HINTS[ answer.state ];
+					if ( answer.state !== 'OPEN' ) {
+						part( 'app' ).hidden = true;
+					}
 				} catch ( error ) {
 					if ( job !== current ) {
 						return;
@@ -130,6 +154,8 @@
 			job = current;
 			part( 'message' ).textContent = '';
 			part( 'code' ).replaceChildren();
+			part( 'app' ).hidden = true;
+			linked = false;
 			part( 'hint' ).textContent = 'Die Anfrage wird geöffnet.';
 			show( 'scan' );
 			try {
@@ -145,6 +171,11 @@
 				image.src = 'data:image/png;base64,' + answer.qrPng;
 				image.alt = 'QR-Code für die GTB-App';
 				part( 'code' ).replaceChildren( image );
+				// Only Android has the app.
+				if ( answer.appLink && /Android/i.test( navigator.userAgent ) ) {
+					part( 'link' ).href = answer.appLink;
+					part( 'app' ).hidden = false;
+				}
 				part( 'hint' ).textContent = HINTS.OPEN;
 				follow( current );
 			} catch ( error ) {
@@ -164,6 +195,40 @@
 			part( 'cancel' ).disabled = false;
 		};
 
+		// The app has opened this page after an answer about the age. An order is found by its session below.
+		const comeBack = async ( code ) => {
+			const current = {};
+			job = current;
+			part( 'hint' ).textContent = 'Die Freigabe wird geprüft.';
+			show( 'scan' );
+			try {
+				const answer = await call( code ? 'return' : 'status', code );
+				if ( job !== current ) {
+					return;
+				}
+				if ( ! code && answer.state === 'NONE' ) {
+					// The other tab has already heard that it was declined.
+					stop( ENDS.DECLINED );
+				} else if (
+					HINTS[ answer.state ] ||
+					[ 'NONE', 'EXPIRED' ].includes( answer.state )
+				) {
+					stop(
+						'Die Freigabe ist abgelaufen oder wurde in einem anderen Browser begonnen. Bitte starte hier noch einmal.'
+					);
+				} else {
+					finish( answer );
+				}
+			} catch ( error ) {
+				if ( job === current ) {
+					stop( text( error ) );
+				}
+			}
+		};
+
+		part( 'link' ).addEventListener( 'click', () => {
+			linked = true;
+		} );
 		part( 'start' ).addEventListener( 'click', start );
 		part( 'cancel' ).addEventListener( 'click', cancel );
 		if ( isOrder && panel.dataset.gtbPending ) {
@@ -172,6 +237,8 @@
 			part( 'hint' ).textContent = 'Der offene Vorgang wird geprüft.';
 			show( 'scan' );
 			follow( job );
+		} else if ( ! isOrder && returned ) {
+			comeBack( returned[ 1 ] );
 		}
 	};
 

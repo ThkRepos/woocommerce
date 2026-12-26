@@ -82,7 +82,7 @@ Danach von außen, etwa über das Mobilfunknetz, prüfen, dass `/wp-login.php` m
 
 - Die Anzeige am Handy fasst etwa fünf bis sieben verschiedene Artikel. Bei mehr bittet der Shop, die Bestellung aufzuteilen.
 - Der Shop verschickt keine Mails, weil er keine Mailadresse bekommt und keinen Mailserver kennt.
-- Wer am selben Handy einkauft, auf dem die GTB-App läuft, kann den Code nicht scannen.
+- Wer am selben Android-Handy einkauft, auf dem die GTB-App läuft, tippt auf **GTB-App auf diesem Handy öffnen**. Dafür braucht der Checkout-Dienst von GTB den Rückweg (Antwortfeld `appLink`) und das Handy eine App, die den Link kennt. Die App kehrt in den Standardbrowser zurück. Wer in einem anderen Browser begonnen hat, kann das Alter so nicht freigeben, eine Bestellung kommt trotzdem an.
 - Geliefert wird nur nach Deutschland. Liegt die freigegebene Adresse woanders, steht die Bestellung auf **In Wartestellung**.
 
 ## Test

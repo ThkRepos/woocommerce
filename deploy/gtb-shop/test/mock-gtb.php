@@ -92,11 +92,19 @@ if ( 'open' === $claims['op'] ) {
 	$claims['request'] = $request;
 	$write( 'open.json', $claims );
 	$write( 'state.json', 'OPEN' );
-	$send( 200, array( 'request' => $request, 'qrPng' => base64_encode( file_get_contents( __DIR__ . '/qr.png' ) ) ) );
+	$link = isset( $claims['back'] ) ? array( 'appLink' => 'gtb-lab://open?code=gtb-lab-checkout%3Av1%3A' . $request ) : array();
+	$send( 200, array( 'request' => $request, 'qrPng' => base64_encode( file_get_contents( __DIR__ . '/qr.png' ) ) ) + $link );
 }
 $opened = $read( 'open.json' );
 if ( $claims['request'] !== $opened['request'] ) {
 	$send( 200, array( 'state' => 'EXPIRED' ) );
+}
+if ( 'return' === $claims['op'] ) {
+	if ( 'RETURN' !== $state || str_repeat( 'r', 43 ) !== $claims['code'] ) {
+		$send( 409, array() );
+	}
+	$write( 'state.json', 'APPROVED' );
+	$send( 200, array( 'state' => 'APPROVED' ) );
 }
 if ( 'redeem' === $claims['op'] ) {
 	if ( 'AGE' === $opened['purpose'] ) {
