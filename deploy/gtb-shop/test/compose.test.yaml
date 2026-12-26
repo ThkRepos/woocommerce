@@ -1,0 +1,20 @@
+# Adds the stand-in for GTB. Used by run.sh only.
+services:
+  tools:
+    volumes:
+      - ${WOOCOMMERCE_ZIP:?}:/setup/woocommerce.zip:ro
+    environment:
+      WOOCOMMERCE_PACKAGE: /setup/woocommerce.zip
+  mock-gtb:
+    image: wordpress:${WORDPRESS_VERSION}-php8.3-apache
+    entrypoint: ["php", "-S", "0.0.0.0:8125", "/mock/mock-gtb.php"]
+    working_dir: /mock
+    init: true
+    ports: ["127.0.0.1:8125:8125"]
+    environment:
+      SEAL_ID: ${GTB_SEAL_ID}
+      ORIGIN: http://mock-gtb:8125
+    tmpfs: ["/state"]
+    volumes:
+      - ./test:/mock:ro
+      - ./gtb:/gtb:ro
