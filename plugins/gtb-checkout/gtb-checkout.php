@@ -2,7 +2,7 @@
 /**
  * Plugin Name: GTB-Checkout
  * Description: Bestellen mit einer Freigabe am GTB-Handy, ohne Formular und ohne Kundenkonto. Demonstrator, die Zahlung ist simuliert.
- * Version: 0.1.0
+ * Version: 0.2.0
  * Requires at least: 7.1
  * Requires PHP: 8.1
  * Requires Plugins: woocommerce
@@ -19,6 +19,7 @@ require __DIR__ . '/includes/class-gtb-error.php';
 require __DIR__ . '/includes/class-client.php';
 require __DIR__ . '/includes/class-cart-lines.php';
 require __DIR__ . '/includes/class-orders.php';
+require __DIR__ . '/includes/class-invoices.php';
 require __DIR__ . '/includes/class-age.php';
 require __DIR__ . '/includes/class-pages.php';
 
@@ -37,6 +38,7 @@ add_action(
 		$orders = new GTB\Checkout\Orders( $client, $age );
 		$age->register();
 		$orders->register();
+		( new GTB\Checkout\Invoices( $client ) )->register();
 		( new GTB\Checkout\Pages( $client, $orders, $age, plugins_url( 'assets/', __FILE__ ) ) )->register();
 	}
 );

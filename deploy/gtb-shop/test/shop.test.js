@@ -24,6 +24,13 @@ const orders = () =>
 		'scheduled' => as_has_scheduled_action( 'gtb_checkout_follow', array( $o->get_id() ) ),
 		'paid_notes' => count( array_filter( wc_get_order_notes( array( 'order_id' => $o->get_id() ) ), fn( $n ) => str_contains( $n->content, 'freigegeben. Die Zahlung' ) ) ),
 	), wc_get_orders( array( 'limit' => -1, 'orderby' => 'ID', 'order' => 'DESC' ) ) );` );
+const setInvoice = ( state ) => fetch( `${ MOCK }/set-invoice/${ state }` );
+/** Runs the next hand-over to Rechly and returns what the shop knows afterwards. */
+const invoice = ( id ) =>
+	php( `do_action( 'gtb_checkout_invoice', ${ id } ); $o = wc_get_order( ${ id } ); ob_start(); do_action( 'woocommerce_admin_order_data_after_billing_address', $o ); return array(
+		'state' => $o->get_meta( '_gtb_invoice_state' ), 'number' => $o->get_meta( '_gtb_invoice_number' ), 'shown' => wp_strip_all_tags( ob_get_clean() ),
+		'scheduled' => as_has_scheduled_action( 'gtb_checkout_invoice', array( ${ id } ) ), 'offered' => isset( apply_filters( 'woocommerce_order_actions', array(), $o )['gtb_invoice'] ),
+		'notes' => count( array_filter( wc_get_order_notes( array( 'order_id' => ${ id } ) ), fn( $n ) => str_starts_with( $n->content, 'Rechnung' ) ) ) );` );
 const follow = ( id ) => php( `do_action( 'gtb_checkout_follow', ${ id } ); return true;` );
 
 const tests = [];
@@ -74,6 +81,71 @@ test( 'an approval makes one paid order with address, tax and shipping', async (
 	}
 	await page.goto( `${ SHOP }/warenkorb/` );
 	assert.equal( ( await page.context().request.get( `${ SHOP }/wp-json/wc/store/v1/cart` ).then( ( r ) => r.json() ) ).items_count, 0 );
+} );
+
+test( 'an approved order goes to Rechly until the invoice is delivered', async ( { page, add, ask } ) => {
+	await add( 'olivenoel', 2 );
+	await add( 'seife' );
+	await ask( 'open' );
+	const { opened } = await log();
+	await setInvoice( '503' );
+	await set( 'APPROVED' );
+	await ask( 'status' );
+	const [ { id } ] = orders();
+	const paid = php( `return wc_get_order( ${ id } )->get_date_paid()->date( 'Y-m-d' );` );
+	const refusedBefore = ( await log() ).refused;
+
+	let result = invoice( id );
+	assert.deepEqual( [ result.state, result.number, result.scheduled, result.notes ], [ 'PENDING', '', true, 1 ] );
+	assert.match( result.shown, /Rechly ist gerade nicht erreichbar/ );
+	assert.deepEqual( ( await log() ).invoiced, {
+		request: opened.request, number: opened.order.number, date: paid, customer: 'bbbbbbbb-0000-4000-8000-000000000002',
+		buyer: { name: 'Erika Maria Beispiel', street: 'Musterweg 7', postalCode: '24103', city: 'Kiel' },
+		items: [
+			{ description: 'Olivenöl', quantity: 2, unitPrice: 1490, taxRate: 7 },
+			{ description: 'Handseife', quantity: 1, unitPrice: 890, taxRate: 19 },
+			{ description: 'Versandpauschale', quantity: 1, unitPrice: 490, taxRate: ( await log() ).invoiced.items[ 2 ].taxRate },
+		],
+		total: 4360,
+	} );
+	assert.equal( invoice( id ).notes, 1, 'the same obstacle is noted once' );
+
+	await setInvoice( 'QUOTA_EXHAUSTED' );
+	result = invoice( id );
+	assert.deepEqual( [ result.state, result.number, result.scheduled ], [ 'PENDING', 'RE-2026-0001', true ] );
+	await setInvoice( 'DELIVERED' );
+	result = invoice( id );
+	assert.deepEqual( [ result.state, result.offered ], [ 'DELIVERED', false ] );
+	assert.match( result.shown, /RE-2026-0001: Signiert in das GTB-Konto der Person zugestellt/ );
+	assert.equal( ( await log() ).refused, refusedBefore );
+	if ( process.env.TOKEN_FILE ) {
+		require( 'fs' ).writeFileSync( process.env.TOKEN_FILE, ( await log() ).token );
+	}
+	await setInvoice( '422' );
+	assert.equal( invoice( id ).state, 'DELIVERED', 'a finished hand-over is not repeated' );
+} );
+
+test( 'a refused invoice ends, staff can start it again', async ( { add, ask } ) => {
+	await add( 'honig' );
+	await ask( 'open' );
+	const [ { id } ] = orders();
+	await setInvoice( 'PURCHASE_NOT_VALID' );
+	assert.deepEqual( [ invoice( id ).state, invoice( id ).offered ], [ '', false ], 'nothing before the approval' );
+	await set( 'APPROVED' );
+	await ask( 'status' );
+	php( `as_unschedule_all_actions( 'gtb_checkout_invoice' ); return 1;` );
+	let result = invoice( id );
+	assert.deepEqual( [ result.state, result.scheduled, result.offered ], [ 'REJECTED', false, true ] );
+	assert.match( result.shown, /Nicht zugestellt. GTB nimmt für diesen Kauf keine Rechnung mehr an/ );
+	await setInvoice( '403' );
+	php( `do_action( 'woocommerce_order_action_gtb_invoice', wc_get_order( ${ id } ) ); return 1;` );
+	result = invoice( id );
+	assert.deepEqual( [ result.state, result.scheduled ], [ 'PENDING', true ] );
+	assert.match( result.shown, /Rechly kennt diesen Shop nicht/ );
+	php( `$o = wc_get_order( ${ id } ); $o->set_date_paid( time() - 8 * DAY_IN_SECONDS ); $o->save(); as_unschedule_all_actions( 'gtb_checkout_invoice' ); return 1;` );
+	result = invoice( id );
+	assert.deepEqual( [ result.state, result.scheduled ], [ 'REJECTED', false ] );
+	assert.match( result.shown, /Sieben Tage lang/ );
 } );
 
 test( 'browser and scheduled check at the same time finish the order once', async ( { page, add, ask } ) => {
@@ -244,6 +316,7 @@ test( 'the seal opens the check page of GTB', async ( { page, shot } ) => {
 	let failed = 0;
 	for ( const [ name, run ] of tests ) {
 		await set( 'OPEN' );
+		await setInvoice( 'DELIVERED' );
 		const context = await browser.newContext( { viewport: { width: 1100, height: 850 }, deviceScaleFactor: 2 } );
 		context.setDefaultTimeout( 10000 );
 		// The shop needs nothing from outside.
