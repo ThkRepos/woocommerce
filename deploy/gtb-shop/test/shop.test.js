@@ -214,6 +214,20 @@ test( 'a foreign page cannot order', async ( { page, add } ) => {
 	assert.equal( response.status(), 403 );
 } );
 
+test( 'only the address of the staff reaches the administration', async () => {
+	const status = async ( path, address ) =>
+		( await fetch( SHOP + path, { redirect: 'manual', headers: { 'X-Forwarded-For': address } } ) ).status;
+	for ( const path of [ '/wp-login.php', '//wp-login.php', '/wp-login.php/x', '/xmlrpc.php', '/wp-admin/', '/wp-admin/index.php', '/wp-admin/admin-post.php' ] ) {
+		assert.equal( await status( path, '198.51.100.9' ), 403, path );
+		// A visitor may send any address, the proxy appends the real one.
+		assert.equal( await status( path, '192.0.2.7, 198.51.100.9' ), 403, path );
+	}
+	assert.equal( await status( '/wp-login.php', '192.0.2.7' ), 200 );
+	assert.equal( await status( '/wp-admin/', '192.0.2.7' ), 302 );
+	assert.equal( await status( '/wp-admin/admin-ajax.php', '198.51.100.9' ), 400 );
+	assert.equal( await status( '/', '198.51.100.9' ), 200 );
+} );
+
 test( 'the seal opens the check page of GTB', async ( { page, shot } ) => {
 	await page.goto( SHOP );
 	await shot( 'home' );
