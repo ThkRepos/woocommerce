@@ -49,32 +49,40 @@ final class Age {
 	/**
 	 * Opens the question for the age.
 	 *
+	 * @param string $page Product page of the customer.
 	 * @return array<string, mixed> Answer for the browser.
 	 * @throws Gtb_Error When GTB does not open it.
 	 */
-	public function open(): array {
-		$opened = $this->client->open( array( 'purpose' => 'AGE' ) );
+	public function open( string $page ): array {
+		$opened = $this->client->open( array( 'purpose' => 'AGE' ), $page );
+		// Without a cart WooCommerce would not keep the session, and the answer would be lost.
+		WC()->session->set_customer_session_cookie( true );
 		WC()->session->set( self::REQUEST, $opened['request'] );
 		return array(
-			'state' => 'OPEN',
-			'qrPng' => $opened['qrPng'],
+			'state'   => 'OPEN',
+			'qrPng'   => $opened['qrPng'],
+			'appLink' => $opened['appLink'],
 		);
 	}
 
 	/**
 	 * State of the question.
 	 *
-	 * @param bool $cancel Whether to end it.
+	 * @param bool   $cancel Whether to end it.
+	 * @param string $code   One-time code of the app after an approval on the same phone, else empty.
 	 * @return array<string, mixed> Answer for the browser.
 	 * @throws Gtb_Error When GTB does not answer.
 	 */
-	public function advance( bool $cancel ): array {
+	public function advance( bool $cancel, string $code = '' ): array {
 		$request = WC()->session->get( self::REQUEST );
 		if ( ! Client::is_uuid( $request ) ) {
 			return array( 'state' => 'NONE' );
 		}
+		if ( '' !== $code ) {
+			$this->client->take_return( $request, $code );
+		}
 		$state = $this->client->state( $request, $cancel );
-		if ( in_array( $state, array( 'OPEN', 'SCANNED' ), true ) ) {
+		if ( in_array( $state, array( 'OPEN', 'SCANNED', 'RETURN' ), true ) ) {
 			return array( 'state' => $state );
 		}
 		$answer = array( 'state' => $state );

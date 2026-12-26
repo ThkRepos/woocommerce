@@ -33,8 +33,8 @@ final class Pages {
 	}
 
 	public function enqueue(): void {
-		wp_enqueue_style( 'gtb-checkout', $this->assets . 'checkout.css', array(), '0.1.0' );
-		wp_enqueue_script( 'gtb-checkout', $this->assets . 'checkout.js', array(), '0.1.0', array( 'strategy' => 'defer' ) );
+		wp_enqueue_style( 'gtb-checkout', $this->assets . 'checkout.css', array(), '0.3.0' );
+		wp_enqueue_script( 'gtb-checkout', $this->assets . 'checkout.js', array(), '0.3.0', array( 'strategy' => 'defer' ) );
 	}
 
 	public function checkout(): string {
@@ -108,11 +108,23 @@ final class Pages {
 		$id    = WC()->session ? absint( WC()->session->get( Orders::SESSION ) ) : 0;
 		$order = $id ? wc_get_order( $id ) : null;
 		if ( ! $order || ! $order->get_date_paid() ) {
+			$this->finish_second_tab();
 			return;
 		}
 		WC()->session->set( Orders::SESSION, null );
 		WC()->cart->empty_cart();
 		wc_add_notice( 'Bestellung ' . $order->get_order_number() . ' ist bestätigt.' );
+	}
+
+	/** On the phone with the GTB app two tabs belong to one order. The later one would only see an empty cart. */
+	private function finish_second_tab(): void {
+		$id    = WC()->session && is_checkout() && WC()->cart->is_empty() ? absint( WC()->session->get( Orders::FINISHED ) ) : 0;
+		$order = $id ? wc_get_order( $id ) : null;
+		if ( $order && $order->get_date_paid() && time() - $order->get_date_paid()->getTimestamp() < 10 * MINUTE_IN_SECONDS ) {
+			wc_add_notice( 'Bestellung ' . $order->get_order_number() . ' ist bestätigt.' );
+			wp_safe_redirect( wc_get_page_permalink( 'shop' ) );
+			exit;
+		}
 	}
 
 	/** One request of the browser. */
@@ -121,16 +133,18 @@ final class Pages {
 		$post      = 'POST' === ( $_SERVER['REQUEST_METHOD'] ?? '' );
 		$operation = sanitize_key( wp_unslash( $_POST['op'] ?? '' ) );
 		$order     = 'ORDER' === ( $_POST['purpose'] ?? '' );
-		if ( ! $post || ! check_ajax_referer( self::NONCE, false, false ) || ! in_array( $operation, array( 'open', 'status', 'cancel' ), true ) ) {
+		if ( ! $post || ! check_ajax_referer( self::NONCE, false, false ) || ! in_array( $operation, array( 'open', 'status', 'cancel', 'return' ), true ) ) {
 			wp_send_json( array( 'error' => 'PAGE_EXPIRED' ), 403 );
 		}
 		wc_maybe_define_constant( 'WOOCOMMERCE_CHECKOUT', $order );
 		try {
 			if ( 'open' === $operation ) {
-				wp_send_json( $order ? $this->orders->open() : $this->age->open() );
+				wp_send_json( $order ? $this->orders->open() : $this->age->open( (string) wp_get_referer() ) );
 			}
 			$cancel = 'cancel' === $operation;
-			wp_send_json( $order ? $this->orders->advance_session( $cancel ) : $this->age->advance( $cancel ) );
+			// An order needs no code. It goes to the person who has approved it.
+			$code = 'return' === $operation ? sanitize_text_field( wp_unslash( $_POST['code'] ?? '' ) ) : '';
+			wp_send_json( $order ? $this->orders->advance_session( $cancel ) : $this->age->advance( $cancel, $code ) );
 		} catch ( Gtb_Error $e ) {
 			wp_send_json( array( 'error' => $e->getMessage() ), 409 );
 		}
@@ -150,6 +164,10 @@ final class Pages {
 		<p class="gtb-message" role="status" data-gtb-message></p>
 		<div data-gtb-view="scan" hidden>
 			<h2 tabindex="-1"><?php echo esc_html( $title ); ?></h2>
+			<div data-gtb-app hidden>
+				<p><a class="wp-element-button button alt" data-gtb-link>GTB-App auf diesem Handy öffnen</a></p>
+				<p>Oder mit einem anderen Handy scannen:</p>
+			</div>
 			<div class="gtb-code" data-gtb-code></div>
 			<p role="status" data-gtb-hint></p>
 			<p><button type="button" class="wp-element-button button" data-gtb-cancel>Zurück</button></p>

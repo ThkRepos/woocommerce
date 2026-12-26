@@ -17,6 +17,9 @@ final class Client {
 	private const ORIGIN = '~^(https://[a-z0-9.-]+(:\d+)?|http://mock-gtb:\d+)$~D';
 	private const UUID   = '/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/D';
 
+	/** What GTB accepts as a page to return to. */
+	private const PATH = '~^/(?:[A-Za-z0-9._\~%-]+(?:/[A-Za-z0-9._\~%-]+)*/?)?$~D';
+
 	private function __construct(
 		public readonly string $origin,
 		public readonly string $seal_id,
@@ -52,16 +55,53 @@ final class Client {
 	 * Opens a request.
 	 *
 	 * @param array<string, mixed> $claims Purpose and, for an order, its content.
-	 * @return array{request: string, qrPng: string}
+	 * @param string               $page   Page of the shop to which the app returns on the same phone.
+	 * @return array{request: string, qrPng: string, appLink: ?string} No link when GTB offers none.
 	 * @throws Gtb_Error When GTB does not open it.
 	 */
-	public function open( array $claims ): array {
+	public function open( array $claims, string $page ): array {
+		$path = (string) wp_parse_url( $page, PHP_URL_PATH );
+		if ( strlen( $path ) <= 200 && 1 === preg_match( self::PATH, $path ) ) {
+			$claims['back'] = $path;
+		}
 		$opened = $this->call( 'open', $claims );
 		if ( ! self::is_uuid( $opened['request'] ?? null ) || ! is_string( $opened['qrPng'] ?? null )
 			|| ! preg_match( '~^[A-Za-z0-9+/]+={0,2}$~D', $opened['qrPng'] ) ) {
 			throw new Gtb_Error( 'GTB_UNAVAILABLE' );
 		}
-		return $opened;
+		$link = $opened['appLink'] ?? null;
+		return array(
+			'request' => $opened['request'],
+			'qrPng'   => $opened['qrPng'],
+			'appLink' => is_string( $link ) && preg_match( '~^gtb-lab://open\?code=[A-Za-z0-9%-]{1,200}$~D', $link ) ? $link : null,
+		);
+	}
+
+	/**
+	 * Hands over the one-time code that the app has given to the browser. The request must come from the session of this
+	 * browser, because GTB relies on that. A wrong or used code changes nothing, the state decides.
+	 *
+	 * @param string $request Request ID.
+	 * @param string $code    Code.
+	 * @throws Gtb_Error When GTB does not answer.
+	 */
+	public function take_return( string $request, string $code ): void {
+		if ( 1 !== preg_match( '/^[A-Za-z0-9_-]{43}$/D', $code ) ) {
+			return;
+		}
+		try {
+			$this->call(
+				'return',
+				array(
+					'request' => $request,
+					'code'    => $code,
+				)
+			);
+		} catch ( Gtb_Error $e ) {
+			if ( 409 !== $e->getCode() ) {
+				throw $e;
+			}
+		}
 	}
 
 	/**
@@ -73,7 +113,7 @@ final class Client {
 	 */
 	public function state( string $request, bool $cancel ): string {
 		$state = $this->call( $cancel ? 'cancel' : 'status', array( 'request' => $request ) )['state'] ?? null;
-		if ( ! in_array( $state, array( 'OPEN', 'SCANNED', 'APPROVED', 'DECLINED', 'EXPIRED', 'CANCELLED' ), true ) ) {
+		if ( ! in_array( $state, array( 'OPEN', 'SCANNED', 'RETURN', 'APPROVED', 'DECLINED', 'EXPIRED', 'CANCELLED' ), true ) ) {
 			throw new Gtb_Error( 'GTB_UNAVAILABLE' );
 		}
 		return $state;

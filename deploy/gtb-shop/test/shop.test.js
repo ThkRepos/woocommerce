@@ -1,5 +1,5 @@
 // Buys in a real browser while mock-gtb.php plays GTB and the phone. Started by run.sh.
-const { chromium } = require( 'playwright' );
+const { chromium, devices } = require( 'playwright' );
 const { execFileSync, spawn } = require( 'child_process' );
 const assert = require( 'assert/strict' );
 
@@ -77,7 +77,8 @@ test( 'an approval makes one paid order with address, tax and shipping', async (
 		);
 	}
 	for ( const secret of [ opened.request, 'Erika', 'Musterweg', order.customer ] ) {
-		assert.ok( ! answers.some( ( text ) => text.includes( secret ) ), `the browser got ${ secret }` );
+		// The link for the app carries the same as the QR code.
+		assert.ok( ! answers.some( ( text ) => text.replace( /"appLink":"[^"]*"/, '' ).includes( secret ) ), `the browser got ${ secret }` );
 	}
 	await page.goto( `${ SHOP }/warenkorb/` );
 	assert.equal( ( await page.context().request.get( `${ SHOP }/wp-json/wc/store/v1/cart` ).then( ( r ) => r.json() ) ).items_count, 0 );
@@ -280,6 +281,81 @@ test( 'goods from 18 on need the age', async ( { page, add, shot } ) => {
 	assert.equal( await buy(), 201 );
 } );
 
+test( 'the age on the phone that holds the app needs the code in the same browser', async ( { browser, shot } ) => {
+	const gin = `${ SHOP }/product/gin/`;
+	const code = 'r'.repeat( 43 );
+	const phone = await browser.newContext( { ...devices[ 'Pixel 7' ] } );
+	const other = await browser.newContext( { ...devices[ 'Pixel 7' ] } );
+	try {
+		const first = await phone.newPage();
+		await first.goto( gin );
+		await first.click( '[data-gtb-start]' );
+		await first.locator( '[data-gtb-link]' ).waitFor();
+		const { opened } = await log();
+		assert.equal( opened.back, '/product/gin/' );
+		assert.equal( await first.getAttribute( '[data-gtb-link]', 'href' ), `gtb-lab://open?code=gtb-lab-checkout%3Av1%3A${ opened.request }` );
+		await shot( 'same-phone', first );
+		await first.click( '[data-gtb-link]' );
+		await set( 'RETURN' );
+		await first.getByText( 'Weiter geht es in dem Tab' ).waitFor();
+		assert.equal( await first.locator( '.single_add_to_cart_button' ).count(), 0 );
+
+		// Somebody else has started it and sent the link on.
+		const stranger = await other.newPage();
+		await stranger.goto( `${ gin }#gtb-return=${ code }` );
+		await stranger.getByText( 'in einem anderen Browser begonnen' ).waitFor();
+		assert.equal( ( await log() ).state, 'RETURN' );
+
+		const second = await phone.newPage();
+		await second.goto( `${ gin }#gtb-return=${ 'x'.repeat( 43 ) }` );
+		await second.getByText( 'Bitte starte hier noch einmal' ).waitFor();
+		assert.equal( ( await log() ).state, 'RETURN' );
+		await second.goto( 'about:blank' );
+		await second.goto( `${ gin }#gtb-return=${ code }` );
+		await second.waitForSelector( '.single_add_to_cart_button' );
+		assert.equal( new URL( second.url() ).hash, '' );
+		await first.waitForSelector( '.single_add_to_cart_button' );
+	} finally {
+		await phone.close();
+		await other.close();
+	}
+} );
+
+test( 'an order on the phone that holds the app is confirmed in both tabs', async ( { browser } ) => {
+	const phone = await browser.newContext( { ...devices[ 'Pixel 7' ] } );
+	try {
+		const first = await phone.newPage();
+		await first.goto( `${ SHOP }/product/tee/` );
+		await Promise.all( [ first.waitForNavigation(), first.click( '.single_add_to_cart_button' ) ] );
+		await first.goto( `${ SHOP }/bestellen/` );
+		await first.click( '[data-gtb-start]' );
+		await first.click( '[data-gtb-link]' );
+		assert.equal( ( await log() ).opened.back, '/bestellen/' );
+		await set( 'APPROVED' );
+		await first.getByText( 'Danke für deine Bestellung' ).waitFor();
+		const second = await phone.newPage();
+		await second.goto( `${ SHOP }/bestellen/#gtb-back` );
+		await second.getByText( /Bestellung BS-\d+ ist bestätigt/ ).first().waitFor();
+		assert.equal( orders()[ 0 ].paid_notes, 1 );
+
+		// The other way round: the new tab is faster.
+		await first.goto( `${ SHOP }/product/tee/` );
+		await Promise.all( [ first.waitForNavigation(), first.click( '.single_add_to_cart_button' ) ] );
+		await first.goto( `${ SHOP }/bestellen/` );
+		await first.click( '[data-gtb-start]' );
+		await first.click( '[data-gtb-link]' );
+		await phone.route( /gtb_checkout/, ( route ) => ( route.request().frame().page() === first ? route.abort() : route.continue() ) );
+		await set( 'APPROVED' );
+		await second.goto( 'about:blank' );
+		await second.goto( `${ SHOP }/bestellen/#gtb-back` );
+		await second.getByText( 'Danke für deine Bestellung' ).waitFor();
+		await phone.unroute( /gtb_checkout/ );
+		await first.getByText( /Bestellung BS-\d+ ist bestätigt/ ).first().waitFor();
+	} finally {
+		await phone.close();
+	}
+} );
+
 test( 'a foreign page cannot order', async ( { page, add } ) => {
 	await add( 'tee' );
 	const response = await page.context().request.post( `${ SHOP }/?wc-ajax=gtb_checkout`, { form: { op: 'open', purpose: 'ORDER', _ajax_nonce: 'wrong' } } );
@@ -338,8 +414,10 @@ test( 'the seal opens the check page of GTB', async ( { page, shot } ) => {
 				return ( await fetch( gtbUrl, { method: 'POST', body: new URLSearchParams( { op: operation, purpose: 'ORDER', _ajax_nonce: gtbNonce } ) } ) ).json();
 			}, op );
 		};
-		const shot = async ( file ) => {
-			if ( process.env.SHOTS ) {
+		const shot = async ( file, phone ) => {
+			if ( process.env.SHOTS && phone ) {
+				await phone.screenshot( { path: `${ process.env.SHOTS }/${ file }.png` } );
+			} else if ( process.env.SHOTS ) {
 				await page.screenshot( { path: `${ process.env.SHOTS }/${ file }.png` } );
 				await page.setViewportSize( { width: 390, height: 800 } );
 				await page.screenshot( { path: `${ process.env.SHOTS }/${ file }-mobile.png` } );
@@ -347,7 +425,7 @@ test( 'the seal opens the check page of GTB', async ( { page, shot } ) => {
 			}
 		};
 		try {
-			await run( { page, add, ask, answers, shot } );
+			await run( { browser, page, add, ask, answers, shot } );
 			console.log( `ok    ${ name }` );
 		} catch ( error ) {
 			failed++;
