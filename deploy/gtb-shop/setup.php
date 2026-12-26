@@ -16,7 +16,7 @@ $options = array(
 	'show_on_front'                                     => 'page',
 	'woocommerce_store_address'                         => 'Testplatz 33',
 	'woocommerce_store_postcode'                        => '00003',
-	'woocommerce_store_city'                            => 'Musterstadt',
+	'woocommerce_store_city'                            => 'Musterstedt',
 	'woocommerce_default_country'                       => 'DE:DE-SH',
 	'woocommerce_allowed_countries'                     => 'specific',
 	'woocommerce_specific_allowed_countries'            => array( 'DE' ),
@@ -84,7 +84,7 @@ if ( ! get_block_template( "$theme//footer", 'wp_template_part' )?->wp_id ) {
 			'post_status'  => 'publish',
 			'post_name'    => 'footer',
 			'post_title'   => 'Footer',
-			'post_content' => '<!-- wp:group {"style":{"spacing":{"padding":{"top":"var:preset|spacing|60","bottom":"var:preset|spacing|60"}}},"layout":{"type":"constrained"}} --><div class="wp-block-group" style="padding-top:var(--wp--preset--spacing--60);padding-bottom:var(--wp--preset--spacing--60)"><!-- wp:paragraph {"align":"wide","fontSize":"small"} --><p class="alignwide has-small-font-size">Beta GmbH, Testplatz 33, 00003 Musterstadt. Testshop mit erfundenen Waren, es wird nichts geliefert und nichts bezahlt.</p><!-- /wp:paragraph --></div><!-- /wp:group -->',
+			'post_content' => '<!-- wp:group {"style":{"spacing":{"padding":{"top":"var:preset|spacing|60","bottom":"var:preset|spacing|60"}}},"layout":{"type":"constrained"}} --><div class="wp-block-group" style="padding-top:var(--wp--preset--spacing--60);padding-bottom:var(--wp--preset--spacing--60)"><!-- wp:paragraph {"align":"wide","fontSize":"small"} --><p class="alignwide has-small-font-size">Beta GmbH, Testplatz 33, 00003 Musterstedt. Testshop mit erfundenen Waren, es wird nichts geliefert und nichts bezahlt.</p><!-- /wp:paragraph --></div><!-- /wp:group -->',
 		)
 	);
 	wp_set_post_terms( $footer, $theme, 'wp_theme' );
