@@ -294,6 +294,7 @@ test( 'the age on the phone that holds the app needs the code in the same browse
 		const { opened } = await log();
 		assert.equal( opened.back, '/product/gin/' );
 		assert.equal( await first.getAttribute( '[data-gtb-link]', 'href' ), `gtb-lab://open?code=gtb-lab-checkout%3Av1%3A${ opened.request }` );
+		await first.locator( '[data-gtb-link]' ).scrollIntoViewIfNeeded();
 		await shot( 'same-phone', first );
 		await first.click( '[data-gtb-link]' );
 		await set( 'RETURN' );

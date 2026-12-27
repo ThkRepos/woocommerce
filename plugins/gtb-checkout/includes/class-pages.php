@@ -33,8 +33,8 @@ final class Pages {
 	}
 
 	public function enqueue(): void {
-		wp_enqueue_style( 'gtb-checkout', $this->assets . 'checkout.css', array(), '0.3.0' );
-		wp_enqueue_script( 'gtb-checkout', $this->assets . 'checkout.js', array(), '0.3.0', array( 'strategy' => 'defer' ) );
+		wp_enqueue_style( 'gtb-checkout', $this->assets . 'checkout.css', array(), '0.3.1' );
+		wp_enqueue_script( 'gtb-checkout', $this->assets . 'checkout.js', array(), '0.3.1', array( 'strategy' => 'defer' ) );
 	}
 
 	public function checkout(): string {
