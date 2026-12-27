@@ -40,6 +40,15 @@
 	font-weight: 700;
 }
 
+.gtb-panel [data-gtb-link] {
+	display: block;
+	max-inline-size: 18rem;
+	padding-inline: 1rem;
+	box-sizing: border-box;
+	text-align: center;
+	text-wrap: balance;
+}
+
 .gtb-code {
 	display: grid;
 	place-items: center;
