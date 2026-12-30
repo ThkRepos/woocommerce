@@ -49,6 +49,10 @@ final class Orders {
 		}
 		$cart = WC()->cart;
 		wc_clear_notices();
+		if ( $this->age->has_removed() ) {
+			// The customer has not seen yet that the cart is smaller now.
+			throw new Gtb_Error( 'AGE_REQUIRED' );
+		}
 		if ( $cart->is_empty() || true !== $cart->check_cart_item_validity() || true !== $cart->check_cart_item_stock() ) {
 			wc_clear_notices();
 			throw new Gtb_Error( 'CART_CHANGED' );
@@ -113,6 +117,7 @@ final class Orders {
 			return array( 'state' => $state );
 		}
 		WC()->session->set( self::FINISHED, $id );
+		$this->age->end();
 		WC()->cart->empty_cart();
 		$order = wc_get_order( $id );
 		return array(

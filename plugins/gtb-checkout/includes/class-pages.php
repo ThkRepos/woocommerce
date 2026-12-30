@@ -25,6 +25,8 @@ final class Pages {
 	public function register(): void {
 		add_shortcode( 'gtb_checkout', array( $this, 'checkout' ) );
 		add_action( 'wc_ajax_gtb_checkout', array( $this, 'answer' ) );
+		// Every page may show what this customer may buy. No cache may give it to somebody else.
+		add_action( 'template_redirect', 'wc_nocache_headers', 1 );
 		add_action( 'template_redirect', array( $this, 'finish_in_background' ), 5 );
 		add_action( 'woocommerce_simple_add_to_cart', array( $this, 'age_button' ), 40 );
 		add_action( 'woocommerce_variable_add_to_cart', array( $this, 'age_button' ), 40 );
@@ -33,8 +35,8 @@ final class Pages {
 	}
 
 	public function enqueue(): void {
-		wp_enqueue_style( 'gtb-checkout', $this->assets . 'checkout.css', array(), '0.3.1' );
-		wp_enqueue_script( 'gtb-checkout', $this->assets . 'checkout.js', array(), '0.3.1', array( 'strategy' => 'defer' ) );
+		wp_enqueue_style( 'gtb-checkout', $this->assets . 'checkout.css', array(), '0.3.2' );
+		wp_enqueue_script( 'gtb-checkout', $this->assets . 'checkout.js', array(), '0.3.2', array( 'strategy' => 'defer' ) );
 	}
 
 	public function checkout(): string {
@@ -88,7 +90,7 @@ final class Pages {
 		?>
 		<div class="gtb-panel" data-gtb-purpose="AGE" <?php $this->connection(); ?>>
 			<div data-gtb-view="start">
-				<p>Dieser Artikel ist ab 18. Der Shop erfährt nur, ob du über 18 bist.</p>
+				<p>Dieser Artikel ist ab 18. Der Shop erfährt nur, ob du über 18 bist. Die Freigabe gilt bis zu deiner nächsten Bestellung, höchstens eine Stunde.</p>
 				<p><button type="button" class="wp-element-button button alt" data-gtb-start>Alter mit GTB freigeben</button></p>
 			</div>
 			<?php $this->scan( 'Einmal Alter freigeben' ); ?>
@@ -112,6 +114,7 @@ final class Pages {
 			return;
 		}
 		WC()->session->set( Orders::SESSION, null );
+		$this->age->end();
 		WC()->cart->empty_cart();
 		wc_add_notice( 'Bestellung ' . $order->get_order_number() . ' ist bestätigt.' );
 	}
