@@ -16,7 +16,7 @@
 		GTB_UNAVAILABLE:
 			'GTB ist gerade nicht erreichbar. Bitte versuche es noch einmal.',
 		AGE_REQUIRED:
-			'Ein Artikel ist ab 18. Bitte gib auf seiner Seite zuerst dein Alter frei.',
+			'Deine Altersfreigabe ist beendet, der Artikel ab 18 ist nicht mehr im Warenkorb. Bitte gib dein Alter auf seiner Seite noch einmal frei.',
 		CART_CHANGED:
 			'Ein Artikel ist nicht mehr verfügbar. Bitte prüfe deinen Warenkorb.',
 		ORDER_TOO_LARGE:
@@ -181,6 +181,8 @@
 			} catch ( error ) {
 				if ( job === current ) {
 					stop( text( error ) );
+					// The list on this page still names the article.
+					part( 'start' ).hidden = error.message === 'AGE_REQUIRED';
 				}
 			}
 		};

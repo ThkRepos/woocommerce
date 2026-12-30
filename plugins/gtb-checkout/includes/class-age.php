@@ -11,11 +11,14 @@ namespace GTB\Checkout;
 
 defined( 'ABSPATH' ) || exit;
 
-/** GTB says only whether the person is over 18. The answer stays in the session and is stored nowhere else. */
+/** GTB says only whether the person is over 18. The answer stays in the session, until the next order and for an hour at most. */
 final class Age {
 	private const META    = '_gtb_adult';
+	/** Session value: the time at which the release ends. */
 	private const ADULT   = 'gtb_adult';
 	private const REQUEST = 'gtb_age_request';
+
+	private bool $removed = false;
 
 	public function __construct( private readonly Client $client ) {}
 
@@ -23,6 +26,7 @@ final class Age {
 		// Not purchasable covers product pages, lists, blocks and the Store API alike.
 		add_filter( 'woocommerce_is_purchasable', array( $this, 'purchasable' ), 10, 2 );
 		add_filter( 'woocommerce_variation_is_purchasable', array( $this, 'purchasable' ), 10, 2 );
+		add_filter( 'woocommerce_cart_item_removed_message', array( $this, 'explain_removal' ), 10, 2 );
 		add_action( 'woocommerce_product_options_general_product_data', array( $this, 'show_option' ) );
 		add_action( 'woocommerce_admin_process_product_object', array( $this, 'save_option' ) );
 	}
@@ -33,7 +37,31 @@ final class Age {
 	}
 
 	public function is_locked( \WC_Product $product ): bool {
-		return $this->is_adult_product( $product ) && ! ( WC()->session && true === WC()->session->get( self::ADULT ) );
+		return $this->is_adult_product( $product ) && ! $this->is_released();
+	}
+
+	/** Whether this request has taken goods from 18 on out of the cart, because the release has ended. */
+	public function has_removed(): bool {
+		return $this->removed;
+	}
+
+	/** Every order needs a release of its own. */
+	public function end(): void {
+		WC()->session->set( self::ADULT, null );
+	}
+
+	/**
+	 * WooCommerce takes locked goods out of the cart. Its own message would send the customer to the support.
+	 *
+	 * @param string      $message Default message.
+	 * @param \WC_Product $product Product.
+	 */
+	public function explain_removal( $message, $product ): string {
+		if ( ! $product instanceof \WC_Product || ! $this->is_locked( $product ) ) {
+			return (string) $message;
+		}
+		$this->removed = true;
+		return esc_html( $product->get_name() ) . ' ist ab 18 und nicht mehr im Warenkorb, weil deine Altersfreigabe beendet ist. Bitte gib dein Alter auf der Seite des Artikels noch einmal frei.';
 	}
 
 	/**
@@ -91,7 +119,7 @@ final class Age {
 			if ( ! is_bool( $adult ) ) {
 				throw new Gtb_Error( 'GTB_UNAVAILABLE' );
 			}
-			WC()->session->set( self::ADULT, $adult );
+			WC()->session->set( self::ADULT, $adult ? time() + HOUR_IN_SECONDS : null );
 			$answer = array(
 				'state' => 'DONE',
 				'adult' => $adult,
@@ -99,6 +127,11 @@ final class Age {
 		}
 		WC()->session->set( self::REQUEST, null );
 		return $answer;
+	}
+
+	private function is_released(): bool {
+		$until = WC()->session ? WC()->session->get( self::ADULT ) : null;
+		return is_int( $until ) && time() < $until;
 	}
 
 	public function show_option(): void {

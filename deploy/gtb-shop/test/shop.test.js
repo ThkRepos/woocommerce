@@ -281,6 +281,76 @@ test( 'goods from 18 on need the age', async ( { page, add, shot } ) => {
 	assert.equal( await buy(), 201 );
 } );
 
+test( 'a release of the age ends with the order and after an hour', async ( { page, ask } ) => {
+	const gin = `${ SHOP }/product/gin/`;
+	const release = async () => {
+		await set( 'OPEN' );
+		await page.goto( gin );
+		await page.click( '[data-gtb-start]' );
+		await page.waitForSelector( '.gtb-code img' );
+		await set( 'APPROVED' );
+		await page.waitForSelector( '.single_add_to_cart_button' );
+	};
+	const buy = () => Promise.all( [ page.waitForNavigation(), page.click( '.single_add_to_cart_button' ) ] );
+	const locked = async () => {
+		await page.goto( gin );
+		assert.equal( await page.locator( '.single_add_to_cart_button' ).count(), 0 );
+		assert.equal( await page.locator( '[data-gtb-start]' ).count(), 1 );
+	};
+	/** Moves the end of the release in the newest session. */
+	const session = async ( value ) => {
+		const cookie = ( await page.context().cookies() ).find( ( { name } ) => name.startsWith( 'wp_woocommerce_session_' ) );
+		const key = decodeURIComponent( cookie.value ).split( '|' )[ 0 ];
+		return php( `$h = new WC_Session_Handler(); $s = $h->get_session( '${ key }' ); $left = maybe_unserialize( $s['gtb_adult'] ) - time();
+			if ( ${ value !== undefined } ) { global $wpdb; $s['gtb_adult'] = serialize( ${ value ?? 0 } ); $wpdb->update( $wpdb->prefix . 'woocommerce_sessions', array( 'session_value' => serialize( $s ) ), array( 'session_key' => '${ key }' ) ); }
+			return $left;` );
+	};
+
+	const response = await page.goto( gin );
+	assert.match( response.headers()[ 'cache-control' ], /no-cache.*private/ );
+	await release();
+	const left = await session();
+	assert.ok( left > 3500 && left <= 3600, String( left ) );
+
+	// Finished in the browser.
+	await buy();
+	assert.equal( ( await ask( 'open' ) ).state, 'OPEN' );
+	await set( 'APPROVED' );
+	assert.equal( ( await ask( 'status' ) ).state, 'DONE' );
+	await locked();
+
+	// Finished by the scheduled check.
+	await release();
+	await buy();
+	assert.equal( ( await ask( 'open' ) ).state, 'OPEN' );
+	await page.goto( 'about:blank' );
+	await set( 'APPROVED' );
+	follow( orders()[ 0 ].id );
+	await page.goto( SHOP );
+	await locked();
+
+	// The hour is over while the checkout page is open. A value of an older version counts as over, too.
+	for ( const value of [ 'time() - 1', 'true' ] ) {
+		await release();
+		await buy();
+		const count = orders().length;
+		await page.goto( `${ SHOP }/bestellen/` );
+		await session( value );
+		await page.click( '[data-gtb-start]' );
+		await page.getByText( 'Deine Altersfreigabe ist beendet' ).waitFor();
+		assert.equal( await page.locator( '[data-gtb-start]' ).isVisible(), false );
+		assert.equal( orders().length, count );
+		await locked();
+	}
+
+	// The same on another page.
+	await release();
+	await buy();
+	await session( 'time() - 1' );
+	await page.goto( `${ SHOP }/warenkorb/` );
+	await page.getByText( 'Gin ist ab 18 und nicht mehr im Warenkorb' ).first().waitFor();
+} );
+
 test( 'the age on the phone that holds the app needs the code in the same browser', async ( { browser, shot } ) => {
 	const gin = `${ SHOP }/product/gin/`;
 	const code = 'r'.repeat( 43 );

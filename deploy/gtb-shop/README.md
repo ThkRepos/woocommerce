@@ -9,7 +9,7 @@ WooCommerce und WordPress bleiben unverändert und lassen sich weiter normal akt
 3. Der Shop holt Name und Lieferadresse bei GTB ab, trägt sie in die Bestellung ein und schließt sie ab. Der Browser bekommt davon nur Bestellnummer und Betrag.
 4. Ist der Browser schon zu, schließt der Dienst `cron` die Bestellung ab. Antwortet GTB nicht, versucht er es bis zu 24 Stunden lang.
 
-Artikel ab 18 sind erst nach einer Altersfreigabe kaufbar. GTB nennt dabei nur Ja oder Nein, der Shop merkt es sich für die Sitzung.
+Artikel ab 18 sind erst nach einer Altersfreigabe kaufbar. GTB nennt dabei nur Ja oder Nein, der Shop merkt es sich bis zur nächsten Bestellung, höchstens eine Stunde. Danach nimmt er solche Artikel aus dem Warenkorb und fragt neu.
 
 ## Rechnung
 
